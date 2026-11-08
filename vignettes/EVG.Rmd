@@ -7,7 +7,7 @@ author:
 package: evg
 date: "2026-11-08"
 output:
-  BiocStyle::html_document:
+  rmarkdown::html_document:
     toc: true
     toc_depth: 3
     number_sections: true
@@ -27,7 +27,7 @@ Epigenome-wide association studies and composite DNA methylation clocks address 
 
 The `evg` package implements the **Exposure-Visibility Geometry (EVG)** framework to address these problems within a unified statistical interface. It provides two primary input pathways:
 
-- **Pathway 1 (Clock Score Space)**: Accepts sample-by-clock score matrices (such as those exported from `MethylOmni`) to estimate cross-cohort subspace energy, principal whitened slopes, and leave-one-cohort-out (LOCO) out-of-sample maximal clock-combination bounds.
+- **Pathway 1 (Clock Score Space)**: Accepts sample-by-clock score matrices (such as those exported from `MethylOmni`) to estimate cross-cohort subspace energy, principal whitened slopes, and leave-one-cohort-out (LOCO) out-of-sample clock-combination slopes.
 - **Pathway 2 (Probe / Weight Space)**: Accepts sample-by-CpG methylation matrices, linear clock weights, and out-of-cohort reference covariance metrics to evaluate cross-fitted total information, subspace concentration, and exact missing-probe reconstruction slope bias.
 
 # Installation
@@ -89,13 +89,12 @@ Because $\hat{\boldsymbol{\delta}}_i$ and $\hat{\boldsymbol{\delta}}_k$ are comp
 ```python
 from evg import FactorMetric, crossfit_engine, total_information, clock_visibility
 
-sigma = pooled_sigma(splits)
+sigma = rng.normal(size=(400, p)).std(axis=0, ddof=1)  # independent reference
 metric = FactorMetric(sigma)
 
 cf = crossfit_engine(splits, metric, n_draw=500, mode="permutation", seed=42)
 info = total_information(cf)
 print(round(info["estimate"], 5), round(info["p_perm_one_sided"], 3))
-#> -0.00842 0.581
 ```
 
 ## Exact Linear Clock Projection
@@ -111,11 +110,11 @@ vis = clock_visibility(cf_w, metric, w, ridge=0.0)
 print(vis["V_S"]["estimate"], vis["rho_S"]["identifiable"])
 ```
 
-When total energy $\hat{V}_{\text{total}} \le 0$ under the null, normalized ratios such as $\hat{\rho}_S = \hat{V}_S / \hat{V}_{\text{total}}$ or directional cosines $\cos(\hat{\boldsymbol{\delta}}_A, \hat{\boldsymbol{\delta}}_B)$ are not identifiable; `evg` sets their point estimate to `np.nan` with `identifiable=False` while preserving the signed unbiased numerator and denominator estimates.
+When denominator uncertainty includes zero, normalized ratios such as $\hat{\rho}_S = \hat{V}_S / \hat{V}_{\text{total}}$ or directional cosines $\cos(\hat{\boldsymbol{\delta}}_A, \hat{\boldsymbol{\delta}}_B)$ are not identifiable; `evg` sets their reported estimate to `np.nan` with `identifiable=False` while preserving the signed unbiased numerator and denominator estimates.
 
 # Score-Space Clock Portfolio Analysis
 
-To test whether an exposure leaves a detectable footprint across any linear combination of $K$ clocks (including nonlinear or algorithmic clocks scored in `MethylOmni`), `clock_score_visibility()` whitens cohort clock-score slopes by $\mathbf{G}_{\text{reg}} = (1 - \gamma)\mathbf{G}_{\text{ref}} + \gamma \mathbf{I}_K$ and pairs the cross-cohort U-statistic $\hat{V}_S(\gamma)$ with leave-one-cohort-out (LOCO) projections $\hat{\mathbf{u}}_{-m} \propto \sum_{\ell \ne m} w_\ell \hat{\boldsymbol{\eta}}_\ell$ evaluated under the exact within-cohort residual covariance $\hat{\mathbf{u}}_{-m}^\top \hat{\boldsymbol{\Omega}}_m \hat{\mathbf{u}}_{-m}$:
+To test whether an exposure leaves a detectable footprint across any linear combination of $K$ clocks (including nonlinear or algorithmic clocks scored in `MethylOmni`), `clock_score_visibility()` whitens cohort clock-score slopes by $\mathbf{G}_{\text{reg}} = (1 - \gamma)\mathbf{G}_{\text{ref}} + \gamma \mathbf{I}_K$ and pairs the cross-cohort U-statistic $\hat{V}_S(\gamma)$ with leave-one-cohort-out (LOCO) projections $\hat{\mathbf{u}}_{-m} \propto \sum_{\ell \ne m} w_\ell \hat{\boldsymbol{\eta}}_\ell$ evaluated using the full within-cohort slope covariance $\hat{\mathbf{u}}_{-m}^\top \hat{\boldsymbol{\Omega}}_m \hat{\mathbf{u}}_{-m}$:
 
 ```python
 from evg import ClockPortfolioMetric, clock_score_visibility
@@ -125,7 +124,7 @@ scores = [rng.normal(size=(150, 12)) for _ in range(4)]
 exposures = [rng.normal(size=150) for _ in range(4)]
 covariates = [rng.normal(size=(150, 2)) for _ in range(4)]
 
-port_metric = ClockPortfolioMetric.fit(scores[:2], shrinkage=0.10)
+port_metric = ClockPortfolioMetric.fit([rng.normal(size=(400, 12))], shrinkage=0.10)
 res_port = clock_score_visibility(
     scores, exposures, covariates, metric=port_metric, n_boot=500, seed=42
 )
@@ -176,10 +175,12 @@ print(round(float(fit["coefficients"][-2]), 4), round(float(fit["coefficients"][
 
 # Session Information
 
-```{python session-info, eval=FALSE}
+```python
 import platform, numpy, scipy, evg
 print("Python:", platform.python_version())
 print("NumPy :", numpy.__version__)
 print("SciPy :", scipy.__version__)
 print("evg   :", evg.__version__)
 ```
+
+See [Methods and assumptions](../docs/methods_and_assumptions.md) for reference independence, shared-family fold maps, ratio interpretation, and scoring-space distinctions.

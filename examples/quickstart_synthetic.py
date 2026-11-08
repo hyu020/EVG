@@ -23,7 +23,7 @@ from evg import (
 
 
 def main() -> None:
-    print("EVG 1.0.0 -- Exposure-Visibility Geometry Quickstart")
+    print("EVG 1.0.1 -- Exposure-Visibility Geometry Quickstart")
     print("-" * 64)
 
     rng = np.random.default_rng(1024)
@@ -51,7 +51,7 @@ def main() -> None:
 
     # 1. Cross-fitted quadratic energy under the null vs. naive plug-in quadratic form
     splits_null = family_split("NullCohort", Y_null, x_exposure, Z_cov, families, n_splits=2, seed=42)
-    sigma_null = pooled_sigma(splits_null)
+    sigma_null = piece_ref.Br.std(axis=0, ddof=1)
     metric_null = FactorMetric(sigma_null)
     cf_null = crossfit_engine(splits_null, metric_null, n_draw=200, mode="permutation", seed=42)
     tot_null = total_information(cf_null)
@@ -63,7 +63,7 @@ def main() -> None:
 
     # 2. Clock visibility identity on localized signal
     splits_alt = family_split("SignalCohort", Y_alt, x_exposure, Z_cov, families, n_splits=2, seed=42)
-    sigma_alt = pooled_sigma(splits_alt)
+    sigma_alt = sigma_null
     metric_alt = FactorMetric(sigma_alt)
     w_clock = np.zeros((p_loci, 1))
     w_clock[:8, 0] = 1.0 / np.sqrt(8.0)
@@ -113,7 +113,7 @@ def main() -> None:
         rng.normal(size=(160, 10)) for _ in range(4)
     ]
     exp_cohorts = [rng.normal(size=160) for _ in range(4)]
-    ref_port = ClockPortfolioMetric.fit(score_cohorts[:2], shrinkage=0.10)
+    ref_port = ClockPortfolioMetric.fit([rng.normal(size=(400, 10))], shrinkage=0.10)
     port_vis = clock_score_visibility(score_cohorts, exp_cohorts, metric=ref_port, n_boot=200, seed=42)
     print("\n5. Score-space multi-clock portfolio visibility (null benchmark):")
     print(f"   Cross-cohort V_S                     : {port_vis['V_S']:+.5f} (95% CI [{port_vis['V_S_ci_low']:+.4f}, {port_vis['V_S_ci_high']:+.4f}])")

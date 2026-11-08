@@ -202,6 +202,18 @@ def make_piece(
     )
 
 
+def family_fold_assignments(family: Sequence, n_splits: int = 2, seed: int = 0) -> dict:
+    """Assign globally unique family IDs to folds, reusable across exposure fields.
+
+    Construct this map once on the union of family IDs when follow-up samples
+    differ from birth samples. Reusing only a random seed is not sufficient.
+    """
+    fams = np.unique(np.asarray(family))
+    if n_splits < 2 or len(fams) < n_splits:
+        raise ValueError("At least two nonempty family-disjoint folds are required.")
+    return dict(zip(fams, np.random.default_rng(seed).permutation(len(fams)) % n_splits))
+
+
 def family_split(
     name: str,
     B: np.ndarray,
@@ -211,6 +223,7 @@ def family_split(
     n_splits: int = 2,
     seed: int = 0,
     sample_ids: Optional[Sequence] = None,
+    fold_assignments: Optional[dict] = None,
     **kw,
 ) -> List[Piece]:
     """Split one cohort into family-disjoint parts, residualising each part separately.
@@ -223,8 +236,9 @@ def family_split(
     fams = np.unique(family)
     if len(fams) < n_splits:
         raise ValueError(f"{name}: cannot create {n_splits} disjoint splits from {len(fams)} unique families.")
-    rng = np.random.default_rng(seed)
-    lab = dict(zip(fams, rng.permutation(len(fams)) % n_splits))
+    lab = family_fold_assignments(family, n_splits, seed) if fold_assignments is None else fold_assignments
+    if any(f not in lab for f in fams) or any(lab[f] not in range(n_splits) for f in fams):
+        raise ValueError("fold_assignments must map every family to a fold in range(n_splits).")
     part = np.array([lab[f] for f in family])
     out = []
     for s in range(n_splits):
@@ -443,11 +457,24 @@ def crossfit_engine(
                 diag[i, k] += wdiag @ prod
                 if A:
                     ann[i, k] += (annotations[cols] * wraw[:, None]).T @ prod
-    pairs = [
+    requested_pairs = [
         (i, k)
         for i, k in combinations(range(m), 2)
         if pair_filter is None or pair_filter(pieces[i], pieces[k])
     ]
+    def disjoint(i, k):
+        a, b = pieces[i], pieces[k]
+        for attr in (("sample_ids", "clusters") if shared_clusters else ("sample_ids",)):
+            av, bv = getattr(a, attr), getattr(b, attr)
+            if av is not None and bv is not None and set(av).intersection(bv):
+                return False
+        return True
+
+    # In shared-family analyses, resampling and point-estimate independence
+    # are separate requirements. Do not include within-family noise products.
+    pairs = [(i, k) for i, k in requested_pairs if disjoint(i, k)]
+    if not pairs:
+        raise ValueError("No independent pairs remain. Use common family-disjoint folds across related exposure fields.")
     Q = np.zeros((m, m, nb))
     for i, k in pairs:
         if r:
@@ -464,10 +491,13 @@ def crossfit_engine(
         names=[p.name for p in pieces],
         n_draw=n_draw,
         mode=mode,
+        n_excluded_overlap_pairs=len(requested_pairs) - len(pairs),
     )
 
 
 def _pair_average(M: np.ndarray, pairs, w) -> np.ndarray:
+    if not pairs:
+        raise ValueError("No independent pairs for this contrast; use common family-disjoint folds.")
     num = 0.0
     den = 0.0
     for i, k in pairs:
@@ -520,16 +550,29 @@ def _summarise(draws: np.ndarray, mode: str, level: float = 0.95) -> dict:
     )
 
 
-def _safe_ratio_draws(num: np.ndarray, den: np.ndarray, min_den: float = 1e-12) -> tuple[np.ndarray, bool]:
-    """Compute ratio num / den only where denominator is strictly positive."""
+def _ratio_summary(num: np.ndarray, den: np.ndarray, mode: str, min_den: float = 1e-12) -> dict:
+    """Summarize a positive-denominator ratio after assessing denominator uncertainty.
+
+    A finite point ratio alone does not establish identification. Bootstrap
+    intervals are reported only when at least 97.5% of denominator draws are
+    positive and their lower 2.5% quantile is positive. Permutation draws
+    describe a null distribution and cannot establish this condition.
+    """
     out = np.full_like(num, np.nan, dtype=np.float64)
     valid = np.isfinite(num) & np.isfinite(den) & (den > min_den)
     out[valid] = num[valid] / den[valid]
-    rest_valid = valid[1:] if len(valid) > 1 else valid
-    identifiable = bool(valid[0] and (len(rest_valid) == 0 or np.mean(rest_valid) >= 0.5))
-    if not valid[0]:
-        out[0] = np.nan
-    return out, identifiable
+    point = float(out[0])
+    rest = den[1:]
+    finite = rest[np.isfinite(rest)]
+    lo, hi = (np.quantile(finite, [0.025, 0.975]) if len(finite) else (np.nan, np.nan))
+    assessed = mode == "bootstrap" and len(rest) >= 20
+    identified = bool(assessed and valid[0] and np.mean(np.isfinite(rest) & (rest > min_den)) >= 0.975 and lo > min_den)
+    result = _summarise(out, mode) if identified else dict(estimate=np.nan, ci_low=np.nan, ci_high=np.nan, se=np.nan)
+    result.update(point_ratio=point, identifiable=identified,
+                  denominator_ci_low=float(lo) if assessed else np.nan,
+                  denominator_ci_high=float(hi) if assessed else np.nan,
+                  reason="positive_denominator" if identified else ("denominator_uncertainty_not_assessed" if not assessed else "denominator_not_separated_from_zero"))
+    return result
 
 
 def total_information(engine: dict) -> dict:
@@ -550,9 +593,7 @@ def clock_visibility(engine: dict, metric: FactorMetric, W: np.ndarray, ridge: f
         QS[i, k] = np.einsum("qb,qb->b", th[i], linalg.cho_solve(Gc, th[k]))
     VS = _pair_average(QS, engine["pairs"], engine["weights"])
     VT = _pair_average(engine["Q"], engine["pairs"], engine["weights"])
-    rho, ident = _safe_ratio_draws(VS, VT)
-    rho_summary = _summarise(rho, engine["mode"])
-    rho_summary["identifiable"] = ident
+    rho_summary = _ratio_summary(VS, VT, engine["mode"])
     return dict(
         V_S=_summarise(VS, engine["mode"]),
         V_total=_summarise(VT, engine["mode"]),
@@ -570,12 +611,8 @@ def stratified_enrichment(engine: dict, in_annot: np.ndarray, bins: np.ndarray) 
     with np.errstate(divide="ignore", invalid="ignore"):
         per_cpg_bg = np.where(counts[:, 0:1] > 0, Eb[:, 0, :] / np.maximum(counts[:, 0:1], 1), 0.0)
     exp_ = (per_cpg_bg * counts[:, 1:2]).sum(0)
-    ratio, ratio_ident = _safe_ratio_draws(obs, exp_)
-    share, share_ident = _safe_ratio_draws(obs, E.sum(0))
-    enr_sum = _summarise(ratio, engine["mode"])
-    enr_sum["identifiable"] = ratio_ident
-    sh_sum = _summarise(share, engine["mode"])
-    sh_sum["identifiable"] = share_ident
+    enr_sum = _ratio_summary(obs, exp_, engine["mode"])
+    sh_sum = _ratio_summary(obs, E.sum(0), engine["mode"])
     return dict(
         enrichment=enr_sum,
         annotation_energy=_summarise(obs, engine["mode"]),
@@ -597,6 +634,7 @@ def crossfit_alignment(
     pieces_a: Sequence[Piece],
     pieces_b: Sequence[Piece],
     metric: FactorMetric,
+    return_draws: bool = False,
     **kw,
 ) -> dict:
     """Cross-fitted directional cosine alignment between two exposure fields in metric M.
@@ -621,21 +659,22 @@ def crossfit_alignment(
     Vbb = _pair_average(Q, bb, w)
     Vab = _pair_average(Q, ab, w)
 
-    cos = np.full_like(Vab, np.nan, dtype=np.float64)
+    den = np.full_like(Vab, np.nan, dtype=np.float64)
     pos = (Vaa > 1e-12) & (Vbb > 1e-12)
-    cos[pos] = Vab[pos] / np.sqrt(Vaa[pos] * Vbb[pos])
-    cos_summary = _summarise(cos, eng["mode"])
-    if not pos[0]:
-        cos_summary["estimate"] = np.nan
-        cos_summary["identifiable"] = False
+    den[pos] = np.sqrt(Vaa[pos] * Vbb[pos])
+    cos_summary = _ratio_summary(Vab, den, eng["mode"])
 
-    return dict(
+    result = dict(
         cosine=cos_summary,
         V_aa=_summarise(Vaa, eng["mode"]),
         V_bb=_summarise(Vbb, eng["mode"]),
         V_ab=_summarise(Vab, eng["mode"]),
         n_pairs=dict(aa=len(aa), bb=len(bb), ab=len(ab)),
+        n_excluded_overlap_pairs=eng["n_excluded_overlap_pairs"],
     )
+    if return_draws:
+        result["draws"] = dict(V_aa=Vaa, V_bb=Vbb, V_ab=Vab, mode=eng["mode"])
+    return result
 
 
 def memory_projection(
@@ -645,15 +684,13 @@ def memory_projection(
     **kw,
 ) -> dict:
     """Genome-wide memory retention ratio gamma(t) = <delta_0, delta_t>_M / <delta_0, delta_0>_M."""
-    res = crossfit_alignment(pieces_birth, pieces_t, metric, **kw)
-    vaa = res["V_aa"]["estimate"]
-    vab = res["V_ab"]["estimate"]
-    if np.isfinite(vaa) and vaa > 1e-12:
-        res["gamma_t_point"] = float(vab / vaa)
-        res["gamma_t_identifiable"] = True
-    else:
-        res["gamma_t_point"] = np.nan
-        res["gamma_t_identifiable"] = False
+    keep_draws = kw.pop("return_draws", False)
+    res = crossfit_alignment(pieces_birth, pieces_t, metric, return_draws=True, **kw)
+    draws = res["draws"]
+    gamma = _ratio_summary(draws["V_ab"], draws["V_aa"], draws["mode"])
+    res.update(gamma_t=gamma, gamma_t_point=gamma["estimate"], gamma_t_identifiable=gamma["identifiable"])
+    if not keep_draws:
+        res.pop("draws")
     return res
 
 
@@ -745,15 +782,38 @@ def subspace_equivalence(
     random_effects: bool = True,
 ) -> dict:
     """Simultaneous Wald-ellipsoid equivalence bound for the whitened clock subspace."""
+    if len(theta_list) < 2 or len(theta_list) != len(cov_list):
+        raise ValueError("At least two matched effect vectors and covariance matrices are required.")
+    if not 0 < explained <= 1 or not 0 < level < 1 or any(k < 1 for k in dims):
+        raise ValueError("Use 0 < explained <= 1, 0 < level < 1 and positive dimensions.")
+    clock_corr = np.asarray(clock_corr, dtype=float)
+    q = len(clock_corr)
+    if clock_corr.shape != (q, q) or not np.isfinite(clock_corr).all():
+        raise ValueError("clock_corr must be a finite square matrix.")
+    if not np.allclose(clock_corr, clock_corr.T):
+        raise ValueError("clock_corr must be symmetric.")
     ev, U = np.linalg.eigh(clock_corr)
     o = ev.argsort()[::-1]
     ev, U = ev[o], U[:, o]
     pos = ev > 1e-10 * max(ev[0], 1.0)
+    if not pos.any() or ev.min() < -1e-10 * max(ev[0], 1.0):
+        raise ValueError("clock_corr must be positive semidefinite with nonzero rank.")
     ev, U = ev[pos], U[:, pos]
     r = int(min(np.searchsorted(np.cumsum(ev) / ev.sum(), explained) + 1, len(ev)))
     Wh = U[:, :r] / np.sqrt(ev[:r])
-    T = [Wh.T @ t for t in theta_list]
-    V = [Wh.T @ c @ Wh for c in cov_list]
+    T, V = [], []
+    for t, c in zip(theta_list, cov_list):
+        t, c = np.asarray(t, float), np.asarray(c, float)
+        if t.shape != (q,) or c.shape != (q, q) or not np.isfinite(t).all() or not np.isfinite(c).all():
+            raise ValueError("Effect and covariance dimensions must match the clock metric.")
+        if not np.allclose(c, c.T):
+            raise ValueError("Slope covariance must be symmetric.")
+        vv = Wh.T @ c @ Wh
+        eig = np.linalg.eigvalsh(vv)
+        if eig.min() <= max(float(eig.max()), np.finfo(float).tiny) * 1e-12:
+            raise ValueError("Slope covariance is singular or ill-conditioned in the requested subspace. Restrict to a prespecified estimable subspace before equivalence inference.")
+        T.append(Wh.T @ t)
+        V.append(vv)
     if random_effects and len(T) > 2:
         tau2 = np.zeros(r)
         for a in range(r):
@@ -764,10 +824,11 @@ def subspace_equivalence(
             Qa = (w * (y - mu) ** 2).sum()
             tau2[a] = max(0.0, (Qa - (len(y) - 1)) / max(w.sum() - (w ** 2).sum() / w.sum(), 1e-12))
         V = [vv + np.diag(tau2) for vv in V]
-    Ps = sum(np.linalg.pinv(vv) for vv in V)
-    Vp = np.linalg.pinv(Ps)
-    tp = Vp @ sum(np.linalg.pinv(vv) @ t for t, vv in zip(T, V))
-    wald_T = float(tp @ np.linalg.pinv(Vp) @ tp)
+    precision = [np.linalg.solve(vv, np.eye(r)) for vv in V]
+    Ps = sum(precision)
+    Vp = np.linalg.solve(Ps, np.eye(r))
+    tp = Vp @ sum(pp @ t for t, pp in zip(T, precision))
+    wald_T = float(tp @ np.linalg.solve(Vp, tp))
     out = dict(r=r, wald_T=wald_T, df=r)
     out["wald_p"] = float(stats.chi2.sf(out["wald_T"], r))
     out["bounds"] = {

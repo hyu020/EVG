@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
+import warnings
 import numpy as np
 from scipy import linalg
 
@@ -118,8 +119,9 @@ def clock_score_visibility(
     shrinkage: float = 0.10,
     n_boot: int = 1000,
     seed: int = 42,
+    allow_in_sample_metric: bool = False,
 ) -> dict:
-    """Evaluate cross-cohort clock subspace visibility V_S(gamma) and full-covariance LOCO bounds.
+    """Evaluate cross-cohort energy and held-out clock-combination slopes.
 
     Operates directly on sample-by-clock score matrices (such as ``MethylOmniResult@scores``),
     supporting both linear and nonlinear epigenetic clocks.
@@ -129,27 +131,46 @@ def clock_score_visibility(
     dict
         Dictionary containing ``V_S``, ``V_S_se``, ``V_S_ci_low``, ``V_S_ci_high``,
         ``sqrt_V_S``, ``sqrt_V_S_ub95``, ``PC1_meta``, ``LOCO_meta`` (pooled with exact
-        within-cohort residual covariance via DerSimonian-Laird and REML-mHKSJ), and
+        within-cohort slope covariance via DerSimonian-Laird and REML-mHKSJ), and
         ``strongest_single_clock``.
+
+    Cohorts must be family-disjoint. Cluster labels are local to each cohort.
+    Supply a metric fitted on an independent reference. An explicitly opted-in
+    in-sample metric is exploratory and has no fixed-metric unbiasedness guarantee.
+    LOCO intervals describe held-out projections, not simultaneous bounds over
+    every possible clock combination.
     """
     if len(cohort_scores) != len(cohort_exposures):
         raise ValueError("cohort_scores and cohort_exposures must have the same length.")
     if metric is None:
+        if not allow_in_sample_metric:
+            raise ValueError("Supply an independent reference metric, or set allow_in_sample_metric=True for exploratory analysis.")
+        warnings.warn("The metric is estimated from the analysis cohorts; fixed-metric unbiasedness is not guaranteed.", UserWarning, stacklevel=2)
         metric = ClockPortfolioMetric.fit(cohort_scores, clock_names=clock_names, shrinkage=shrinkage)
+        metric_source = "analysis_cohorts"
+    else:
+        metric_source = "supplied_reference"
 
     q = len(metric.clock_names)
     P_w = metric.whitening
     s_clk = metric.scale
     cov_list_in = [None] * len(cohort_scores) if cohort_covariates is None else list(cohort_covariates)
     cl_list_in = [None] * len(cohort_scores) if cohort_clusters is None else list(cohort_clusters)
+    if len(cov_list_in) != len(cohort_scores) or len(cl_list_in) != len(cohort_scores):
+        raise ValueError("Covariate and cluster lists must match the number of cohorts.")
+    if clock_names is not None and list(clock_names) != metric.clock_names:
+        raise ValueError("clock_names must match the reference metric order.")
 
     rng = np.random.default_rng(seed)
     thetas_w, ses_w, covs_w, thetas_raw, ses_raw, weights, n_samps = [], [], [], [], [], [], []
     boot_thetas_w = []
+    covariance_methods, cluster_counts = [], []
 
     for C_in, x_in, Z_in, cl_in in zip(cohort_scores, cohort_exposures, cov_list_in, cl_list_in):
         C = np.asarray(C_in, dtype=np.float64) / s_clk
         x = np.asarray(x_in, dtype=np.float64)
+        if C.ndim != 2 or C.shape != (len(x), q):
+            raise ValueError("Each score matrix must have one row per exposure and one column per reference clock.")
         ok = np.isfinite(x) & np.isfinite(C).all(axis=1)
         if Z_in is not None:
             Z = np.asarray(Z_in, dtype=np.float64)
@@ -175,19 +196,33 @@ def clock_score_visibility(
         th_w = P_w.T @ th_raw
         dof = max(int(ok.sum()) - rank_z - 1, 1)
         resid_raw = Cr - np.outer(xr, th_raw)
-        se_raw = np.sqrt(np.sum(resid_raw ** 2, axis=0) / (dof * ssx))
         resid_w = Cw - np.outer(xr, th_w)
-        se_w = np.sqrt(np.sum(resid_w ** 2, axis=0) / (dof * ssx))
-        cov_w = (resid_w.T @ resid_w) / (dof * ssx)
 
         n_ok = int(ok.sum())
         if cl_in is not None:
+            if len(cl_in) != len(x):
+                raise ValueError("Cluster IDs must match cohort sample rows.")
             cl_sub = np.asarray(cl_in)[ok]
             _, cl_inv = np.unique(cl_sub, return_inverse=True)
             n_cl = int(cl_inv.max()) + 1
+            if n_cl < 3:
+                raise ValueError("At least three independent clusters are required for cluster-robust inference.")
+            scores = np.zeros((n_cl, q))
+            np.add.at(scores, cl_inv, xr[:, None] * resid_raw)
+            correction = n_cl / (n_cl - 1.0) * (n_ok - 1.0) / dof
+            cov_raw = correction * (scores.T @ scores) / ssx ** 2
+            covariance_methods.append("CR1_cluster")
         else:
             cl_inv = np.arange(n_ok)
             n_cl = n_ok
+            leverage = np.sum(Q ** 2, axis=1) + xr ** 2 / ssx
+            scores = xr[:, None] * resid_raw / np.maximum(1.0 - leverage, 1e-8)[:, None]
+            cov_raw = (scores.T @ scores) / ssx ** 2
+            covariance_methods.append("HC3")
+        cov_w = P_w.T @ cov_raw @ P_w
+        se_raw = np.sqrt(np.maximum(np.diag(cov_raw), 0.0))
+        se_w = np.sqrt(np.maximum(np.diag(cov_w), 0.0))
+        cluster_counts.append(n_cl)
 
         b_draws = np.empty((n_boot, q), dtype=np.float64)
         for b in range(n_boot):
@@ -266,6 +301,11 @@ def clock_score_visibility(
         PC1_meta=pc1_meta,
         LOCO_meta=loco_meta,
         strongest_single_clock=dict(name=best_clk_name, meta=best_clk_meta),
+        metric_source=metric_source,
+        covariance_methods=covariance_methods,
+        cluster_counts=cluster_counts,
+        within_cohort_covariances=covs_w,
+        inference_scope="held_out_projection",
     )
 
 

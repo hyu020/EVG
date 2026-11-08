@@ -1,14 +1,15 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "evg-methylation"
-version = "1.0.0"
+version = "1.0.1"
 description = "Exposure-Visibility Geometry (EVG): Cross-fitted quadratic information, clock subspace visibility, missing-probe reconstruction bias, and longitudinal mixed-effects kinetics"
 readme = "README.md"
-license = {text = "MIT"}
-requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
 authors = [
     {name = "Huichuan Yu", email = "yuhch5@mail.sysu.edu.cn"}
 ]
@@ -22,12 +23,9 @@ keywords = [
     "longitudinal mixed models"
 ]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12"

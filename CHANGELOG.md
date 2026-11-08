@@ -1,3 +1,12 @@
+## 1.0.1 — 2026-11-08
+
+- Use full family-clustered sandwich covariance for score-space LOCO and PC1 inference, or HC3 for independent samples.
+- Exclude overlapping families and samples from shared-family cross-products; related fields require common disjoint folds.
+- Assess bootstrap denominator uncertainty for normalized ratios while retaining signed energies and point ratios.
+- Require an independent portfolio metric by default; label explicitly requested in-sample metrics as exploratory.
+- Add a validated CSV reader for MethylOmni 0.4.1 exports, including full weights and missing-probe masks.
+- Generate tutorial figures from notebook cells and clarify the scope of LOCO and simultaneous bounds.
+
 # Changelog
 
 ## [1.0.0] - 2026-11-08
@@ -9,4 +18,4 @@
 - Missing-probe covariance-coherence slope-bias and Schur conditional innovation loss decomposition (`predicted_reconstruction_bias`).
 - Concentrated Gaussian family random-intercept longitudinal likelihood (`FamilyLikelihood`) supporting exponential relaxation and linear interaction models across arbitrary family and cohort identifiers.
 - Exact Moré-Sorensen boundary/hard-case solver for Wald-ellipsoid maximum norm (`subspace_equivalence`).
-- Bioconductor-style user guide (`vignettes/EVG.Rmd`, `docs/EVG_User_Guide.md`), interactive Jupyter tutorial (`notebooks/EVG_Workflow_Tutorial.ipynb`), Conda environment specification (`environment.yml`), and `Dockerfile`.
+- User guide (`vignettes/EVG.Rmd`, `docs/EVG_User_Guide.md`), interactive Jupyter tutorial (`notebooks/EVG_Workflow_Tutorial.ipynb`), Conda environment specification (`environment.yml`), and `Dockerfile`.

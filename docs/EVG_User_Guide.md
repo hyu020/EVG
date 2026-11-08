@@ -1,7 +1,7 @@
-# EVG User Guide (Bioconductor-Style Manual)
+# EVG User Guide
 
 - **Package**: `evg` (`evg-methylation`)
-- **Version**: 1.0.0
+- **Version**: 1.0.1
 - **Author**: Huichuan Yu (The Sixth Affiliated Hospital, Sun Yat-sen University; `yuhch5@mail.sysu.edu.cn`)
 - **License**: MIT
 
@@ -25,7 +25,7 @@
 `evg` implements the **Exposure-Visibility Geometry (EVG)** framework for analyzing how biological or environmental exposures distribute across DNA methylation arrays and composite epigenetic clocks. The package addresses four core analytical tasks:
 
 1. **Unbiased quadratic signal estimation**: Eliminates the positive plug-in variance bias $\mathrm{tr}(\boldsymbol{\Sigma}^{-1}\boldsymbol{\Omega}_n) > 0$ of naive quadratic forms by evaluating U-statistics across statistically independent cohorts or family-disjoint sample splits.
-2. **Clock portfolio visibility and supremum bounds**: Quantifies the maximum exposure effect attainable by any linear combination of $K$ epigenetic clocks using reference-whitened cross-cohort U-statistics and full-covariance leave-one-cohort-out (LOCO) out-of-sample projections.
+2. **Clock portfolio energy and held-out projections**: Estimates portfolio energy with a reference-whitened cross-cohort U-statistic and evaluates learned clock combinations in held-out cohorts. LOCO intervals are not simultaneous confidence bounds over every possible combination.
 3. **Missing-probe conditional reconstruction bias**: Computes the exact slope bias $-\mathbf{w}_M^\top \mathbf{r}_M$ and Schur conditional information loss $\Delta I_{M|O}$ when a linear clock or regional score is reconstructed from an incomplete array platform via reference-conditioned ridge projection.
 4. **Longitudinal relaxation kinetics**: Fits concentrated Gaussian family random-intercept likelihoods (ML and REML) for exponential decay $\beta_0 x e^{-\lambda t}$ and linear interaction models across cohorts with heterogeneous residual variances.
 
@@ -51,8 +51,8 @@ conda activate evg
 ### Docker Container
 
 ```bash
-docker build -t evg:1.0.0 .
-docker run --rm evg:1.0.0
+docker build -t evg:1.0.1 .
+docker run --rm evg:1.0.1
 ```
 
 ---
@@ -101,7 +101,7 @@ tot = total_information(engine)
 Because cross-fitted quadratic energies $\hat{V}_{aa}, \hat{V}_{bb}, \hat{V}_{\text{total}}$ are unbiased, their point estimates can take negative values when the true signal is zero or near zero. In `clock_visibility()`, `stratified_enrichment()`, `crossfit_alignment()`, and `memory_projection()`:
 
 - Unnormalized inner products and energies (`V_S`, `V_total`, `V_aa`, `V_bb`, `V_ab`, `annotation_energy`) are always reported on their signed, unclipped scale.
-- Normalized ratios (`rho_S`, `cosine`, `gamma_t_point`, `share_of_total`) check whether the denominator energy is positive and well-separated from zero. If the denominator is non-positive, the ratio estimate is returned as `np.nan` with `identifiable=False` rather than dividing by an artificial floor.
+- Normalized ratios (`rho_S`, `cosine`, `gamma_t_point`, `share_of_total`) require at least 20 bootstrap draws, at least 97.5% positive finite denominator draws, and a positive lower 2.5% denominator quantile. Otherwise the estimate and interval are NaN with `identifiable=False`. A finite algebraic `point_ratio` and signed energies remain available. Permutation draws do not establish denominator precision.
 
 ---
 
@@ -114,7 +114,7 @@ For $K$ clocks evaluated across $M \ge 2$ cohorts, let $\mathbf{G}_{\text{reg}} 
 `clock_score_visibility()` computes:
 1. The unbiased cross-cohort U-statistic $\hat{V}_S(\gamma)$ and its cluster-bootstrap confidence interval;
 2. The whitened first principal component (`PC1_meta`) slope;
-3. Leave-one-cohort-out (`LOCO_meta`) out-of-sample maximal clock-combination slopes $\hat{\mathbf{u}}_{-m}^\top \hat{\boldsymbol{\eta}}_m$, with standard errors derived from the **full within-cohort residual covariance** $\hat{\mathbf{u}}_{-m}^\top \hat{\boldsymbol{\Omega}}_m \hat{\mathbf{u}}_{-m}$ and pooled via DerSimonian–Laird and REML–mHKSJ.
+3. Leave-one-cohort-out (`LOCO_meta`) out-of-sample clock-combination slopes $\hat{\mathbf{u}}_{-m}^\top \hat{\boldsymbol{\eta}}_m$, with standard errors derived from the **full within-cohort slope covariance** (CR1 for families, HC3 otherwise) $\hat{\mathbf{u}}_{-m}^\top \hat{\boldsymbol{\Omega}}_m \hat{\mathbf{u}}_{-m}$ and pooled via DerSimonian–Laird and REML–mHKSJ.
 
 ### Candidate Subspace Decomposition (`candidate_subspace_decomposition`)
 
@@ -172,3 +172,7 @@ print("Estimated half-life (years):", fit_exp["half_life"])
 | `candidate_subspace_decomposition` | `evg.subspace` | Mahalanobis, Schur incremental, $d_{\mathrm{eff}}$-balanced, and diagonal block decomposition. |
 | `predicted_reconstruction_bias` | `evg.reconstruction` | Closed-form missing-probe reconstruction slope bias and Schur innovation loss. |
 | `FamilyLikelihood` | `evg.longitudinal` | Concentrated Gaussian family random-intercept longitudinal ML/REML solver. |
+| `family_fold_assignments` | `evg.core` | Reusable family fold map for related exposure fields with different sample sets. |
+| `read_methylomni_bundle` | `evg.io` | Load native scores, complete weights, masks and ID-aligned metadata from MethylOmni 0.4.1. |
+
+See [Methods and assumptions](../docs/methods_and_assumptions.md) for reference independence, shared-family fold maps, ratio interpretation, and scoring-space distinctions.

@@ -11,6 +11,7 @@ from .core import (
     Piece,
     make_piece,
     family_split,
+    family_fold_assignments,
     pooled_sigma,
     FactorMetric,
     crossfit_engine,
@@ -31,13 +32,15 @@ from .subspace import (
 )
 from .reconstruction import predicted_reconstruction_bias
 from .longitudinal import FamilyLikelihood
+from .io import read_methylomni_bundle
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 __all__ = [
     "Piece",
     "make_piece",
     "family_split",
+    "family_fold_assignments",
     "pooled_sigma",
     "FactorMetric",
     "ClockPortfolioMetric",
@@ -55,4 +58,5 @@ __all__ = [
     "dl_and_reml_mhksj_1d",
     "predicted_reconstruction_bias",
     "FamilyLikelihood",
+    "read_methylomni_bundle",
 ]

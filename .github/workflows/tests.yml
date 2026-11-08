@@ -8,10 +8,13 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        include:
+          - {os: ubuntu-latest, python-version: "3.10"}
+          - {os: ubuntu-latest, python-version: "3.12"}
+          - {os: windows-latest, python-version: "3.12"}
 
     steps:
     - uses: actions/checkout@v4
@@ -22,8 +25,32 @@ jobs:
     - name: Install package
       run: |
         python -m pip install --upgrade pip
-        pip install -e . pytest
+        pip install .
     - name: Run unit tests
       run: |
-        pytest -v
+        python -m unittest discover -s tests -v
         python examples/quickstart_synthetic.py
+
+  notebook:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install '.[analysis]' nbconvert
+      - run: jupyter nbconvert --to notebook --execute notebooks/EVG_Workflow_Tutorial.ipynb --output tutorial.ipynb --output-dir "$RUNNER_TEMP"
+      - name: Check generated figures
+        run: |
+          python -c "import json,os; n=json.load(open(os.environ['RUNNER_TEMP']+'/tutorial.ipynb')); assert any('image/png' in o.get('data',{}) for c in n['cells'] for o in c.get('outputs',[]))"
+
+  environments:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: environment.yml
+      - run: micromamba run -n evg python examples/quickstart_synthetic.py
+      - run: docker build -t evg:test .
+      - run: docker run --rm evg:test
