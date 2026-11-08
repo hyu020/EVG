@@ -1,0 +1,185 @@
+---
+title: "EVG User Guide: Exposure-Visibility Geometry for DNA Methylation and Epigenetic Clocks"
+author:
+  - name: "Huichuan Yu"
+    affiliation: "The Sixth Affiliated Hospital, Sun Yat-sen University"
+    email: "yuhch5@mail.sysu.edu.cn"
+package: evg
+date: "2026-11-08"
+output:
+  BiocStyle::html_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+vignette: >
+  %\VignetteIndexEntry{EVG User Guide}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+# Introduction
+
+Epigenome-wide association studies and composite DNA methylation clocks address complementary aspects of biological variation, yet comparing effect sizes across single CpGs, regional differentially methylated blocks, and multi-clock portfolios poses three recurring statistical challenges:
+
+1. **Finite-sample quadratic noise inflation**: Plug-in quadratic summaries of high-dimensional regression slopes, $\|\hat{\boldsymbol{\delta}}\|_{\boldsymbol{\Sigma}^{-1}}^2$, accumulate positive estimation variance $\mathrm{tr}(\boldsymbol{\Sigma}^{-1}\boldsymbol{\Omega}_n) > 0$, creating substantial upward bias under the null hypothesis.
+2. **Subspace visibility across correlated clocks**: Evaluating dozens of epigenetic clocks one by one cannot rule out whether an exposure signal is diluted across individual clocks while remaining detectable along an untested linear combination of estimators.
+3. **Missing-probe reconstruction bias on legacy arrays**: When probes required by a clock or candidate region are absent on a target array platform and imputed via phenotype-blind conditional expectation, the resulting exposure slope can be preserved for distributed co-methylated signals but severely attenuated for localized marks orthogonal to observed probes.
+
+The `evg` package implements the **Exposure-Visibility Geometry (EVG)** framework to address these problems within a unified statistical interface. It provides two primary input pathways:
+
+- **Pathway 1 (Clock Score Space)**: Accepts sample-by-clock score matrices (such as those exported from `MethylOmni`) to estimate cross-cohort subspace energy, principal whitened slopes, and leave-one-cohort-out (LOCO) out-of-sample maximal clock-combination bounds.
+- **Pathway 2 (Probe / Weight Space)**: Accepts sample-by-CpG methylation matrices, linear clock weights, and out-of-cohort reference covariance metrics to evaluate cross-fitted total information, subspace concentration, and exact missing-probe reconstruction slope bias.
+
+# Installation
+
+Install `evg` from the local repository:
+
+```bash
+pip install -e .
+```
+
+For Conda or Docker environments:
+
+```bash
+conda env create -f environment.yml
+conda activate evg
+```
+
+# Data Structures and Input Contracts
+
+## Matrix Orientation and Alignment
+
+Unlike R microarray packages (`minfi`, `MethylOmni`) that store methylation beta values as **CpG-by-sample** ($P \times n$), Python statistical routines in `evg` follow the design-matrix convention of **sample-by-feature** ($n \times P$ for CpG matrices and $n \times K$ for clock score matrices).
+
+When bridging from `MethylOmni` in R to `evg` in Python, use `MethylOmni::export_evg_inputs()` so that sample identifiers and CpG/clock identifiers are aligned and transposed explicitly rather than matched by array shape.
+
+## Covariate Residualization and Family Clustering (`Piece`)
+
+A `Piece` represents one statistically independent cohort or family-disjoint split after Frisch–Waugh–Lovell (FWL) residualization of both the methylation matrix $\mathbf{B}$ and exposure vector $\mathbf{x}$ on covariates $\mathbf{Z}$:
+
+```python
+import numpy as np
+from evg import make_piece, family_split, pooled_sigma
+
+rng = np.random.default_rng(1024)
+n, p = 240, 60
+families = np.repeat([f"FAM_{i:03d}" for i in range(n // 2)], 2)
+x = rng.normal(size=n)
+Z = rng.normal(size=(n, 3))
+B = rng.normal(scale=0.8, size=(n, p))
+
+# Create two family-disjoint splits; family IDs are retained automatically
+splits = family_split("Cohort1", B, x, Z, families, n_splits=2, seed=42)
+print(splits[0].name, splits[0].n, splits[0].dof, len( np.unique(splits[0].clusters) ))
+#> Cohort1|split0 120 116 60
+```
+
+By default (`missing_policy="drop_rows"`), `make_piece()` drops only covariate columns whose missingness exceeds `max_col_na_frac` (default 20%) and filters rows to complete cases across $\mathbf{x}$ and retained covariates $\mathbf{Z}$, keeping `clusters` and `sample_ids` synchronized and recording filtering counts in `piece.meta`.
+
+# Cross-Fitted Quadratic Information and Clock Visibility
+
+## Eliminating Plug-In Quadratic Bias
+
+Given independent pieces $m \in \{1, \dots, M\}$ with precision weights $w_m = \tilde{\mathbf{x}}_m^\top \tilde{\mathbf{x}}_m$, slope estimates $\hat{\boldsymbol{\delta}}_m = (\tilde{\mathbf{B}}_m^\top \tilde{\mathbf{x}}_m) / w_m$, and an independently estimated covariance metric $\boldsymbol{\Sigma} = \mathbf{D}_s(\mathbf{F}\mathbf{F}^\top + \mathbf{D}_u)\mathbf{D}_s$, `crossfit_engine()` evaluates the pairwise U-statistic:
+
+$$\hat{V}_{\boldsymbol{\Sigma}} = \frac{\sum_{1 \le i < k \le M} w_i w_k \, \hat{\boldsymbol{\delta}}_i^\top \boldsymbol{\Sigma}^{-1} \hat{\boldsymbol{\delta}}_k}{\sum_{1 \le i < k \le M} w_i w_k}.$$
+
+Because $\hat{\boldsymbol{\delta}}_i$ and $\hat{\boldsymbol{\delta}}_k$ are computed on disjoint samples/families, $\mathbb{E}[\hat{V}_{\boldsymbol{\Sigma}}] = \boldsymbol{\delta}^\top \boldsymbol{\Sigma}^{-1} \boldsymbol{\delta}$ for any fixed or independently fitted metric $\boldsymbol{\Sigma}$.
+
+```python
+from evg import FactorMetric, crossfit_engine, total_information, clock_visibility
+
+sigma = pooled_sigma(splits)
+metric = FactorMetric(sigma)
+
+cf = crossfit_engine(splits, metric, n_draw=500, mode="permutation", seed=42)
+info = total_information(cf)
+print(round(info["estimate"], 5), round(info["p_perm_one_sided"], 3))
+#> -0.00842 0.581
+```
+
+## Exact Linear Clock Projection
+
+For a linear clock or candidate subspace spanned by weight matrix $\mathbf{W} \in \mathbb{R}^{P \times q}$, `clock_visibility()` projects the cross-split slopes onto $\mathrm{span}(\mathbf{W})$ using the metric inner product $\mathbf{G} = \mathbf{W}^\top \boldsymbol{\Sigma} \mathbf{W}$:
+
+```python
+w = np.zeros((p, 1))
+w[:6, 0] = 1.0 / np.sqrt(6.0)
+
+cf_w = crossfit_engine(splits, metric, n_draw=500, mode="bootstrap", W=w, seed=42)
+vis = clock_visibility(cf_w, metric, w, ridge=0.0)
+print(vis["V_S"]["estimate"], vis["rho_S"]["identifiable"])
+```
+
+When total energy $\hat{V}_{\text{total}} \le 0$ under the null, normalized ratios such as $\hat{\rho}_S = \hat{V}_S / \hat{V}_{\text{total}}$ or directional cosines $\cos(\hat{\boldsymbol{\delta}}_A, \hat{\boldsymbol{\delta}}_B)$ are not identifiable; `evg` sets their point estimate to `np.nan` with `identifiable=False` while preserving the signed unbiased numerator and denominator estimates.
+
+# Score-Space Clock Portfolio Analysis
+
+To test whether an exposure leaves a detectable footprint across any linear combination of $K$ clocks (including nonlinear or algorithmic clocks scored in `MethylOmni`), `clock_score_visibility()` whitens cohort clock-score slopes by $\mathbf{G}_{\text{reg}} = (1 - \gamma)\mathbf{G}_{\text{ref}} + \gamma \mathbf{I}_K$ and pairs the cross-cohort U-statistic $\hat{V}_S(\gamma)$ with leave-one-cohort-out (LOCO) projections $\hat{\mathbf{u}}_{-m} \propto \sum_{\ell \ne m} w_\ell \hat{\boldsymbol{\eta}}_\ell$ evaluated under the exact within-cohort residual covariance $\hat{\mathbf{u}}_{-m}^\top \hat{\boldsymbol{\Omega}}_m \hat{\mathbf{u}}_{-m}$:
+
+```python
+from evg import ClockPortfolioMetric, clock_score_visibility
+
+# Simulate 4 cohorts with K = 12 clocks
+scores = [rng.normal(size=(150, 12)) for _ in range(4)]
+exposures = [rng.normal(size=150) for _ in range(4)]
+covariates = [rng.normal(size=(150, 2)) for _ in range(4)]
+
+port_metric = ClockPortfolioMetric.fit(scores[:2], shrinkage=0.10)
+res_port = clock_score_visibility(
+    scores, exposures, covariates, metric=port_metric, n_boot=500, seed=42
+)
+print(round(res_port["V_S"], 4), round(res_port["LOCO_meta"]["reml_mhksj_p"], 4))
+```
+
+For candidate CpG sets with correlated multi-probe blocks (such as promoter DMRs), `candidate_subspace_decomposition()` reports energy under the correlation-aware Mahalanobis metric $\mathbf{C}_{\text{reg}}^{-1}$, Schur-complement incremental block contribution $\Delta V = V_{\text{all}} - V_{-B}$, effective-dimension ($d_{\mathrm{eff}}$) block-balanced weights, and unwhitened diagonal weights, along with cohort jackknife standard errors and LOCO ranges.
+
+# Missing-Probe Reconstruction Bias
+
+When a linear score $C = b + \mathbf{w}^\top \boldsymbol{\beta}$ is reconstructed on an incomplete array via conditional expectation $\hat{\boldsymbol{\beta}}_{M|O} = \boldsymbol{\mu}_M + \boldsymbol{\Sigma}_{\lambda,MO}\boldsymbol{\Sigma}_{\lambda,OO}^{-1}(\boldsymbol{\beta}_O - \boldsymbol{\mu}_O)$, `predicted_reconstruction_bias()` computes the exact slope bias and conditional information loss:
+
+$$\hat{\beta}(\hat{C}) - \hat{\beta}(C) = -\mathbf{w}_M^\top \mathbf{r}_M, \qquad \Delta I_{M|O} = I_{\text{total}} - I_O = \mathbf{r}_M^\top \boldsymbol{\Sigma}_{\lambda,M|O}^{-1} \mathbf{r}_M,$$
+
+where $\mathbf{r}_M = \boldsymbol{\delta}_M - \boldsymbol{\Sigma}_{\lambda,MO}\boldsymbol{\Sigma}_{\lambda,OO}^{-1}\boldsymbol{\delta}_O$ is the missing-probe conditional innovation vector.
+
+```python
+from evg import predicted_reconstruction_bias
+
+B_ref = rng.normal(size=(300, p))
+ref_piece = make_piece("Ref", B_ref, rng.normal(size=300))
+ref_metric = FactorMetric.fit(ref_piece.Br, rank=5, shrinkage=0.15)
+
+missing = np.zeros(p, dtype=bool)
+missing[:4] = True
+bias_out = predicted_reconstruction_bias(w[:, 0], splits[0].delta(), ref_metric, missing)
+print(round(bias_out["predicted_bias"], 5), round(bias_out["schur_cs_bias_bound"], 5))
+```
+
+# Longitudinal Family Mixed-Effects Kinetics
+
+`FamilyLikelihood` evaluates the exact concentrated Gaussian log-likelihood (ML or REML) for family-clustered longitudinal methylation trajectories with cohort-specific residual variance scales, supporting both exponential relaxation $\mathbb{E}[y \mid x, t] = \beta_0 x e^{-\lambda t}$ and linear interaction $\alpha_0 x + \beta_1 (x \cdot t)$ specifications:
+
+```python
+from evg import FamilyLikelihood
+
+fam_ids = np.repeat([f"FAM_{i:02d}" for i in range(40)], 3)
+ages = np.tile([0.0, 2.0, 5.0], 40)
+x_ma = np.repeat(rng.normal(size=40), 3)
+cohorts = np.repeat(["CohortA", "CohortB"], 60)
+Z_long = np.column_stack([np.ones_like(ages), ages])
+y_long = 0.5 + 0.12 * x_ma - 0.015 * (x_ma * ages) + rng.normal(scale=0.04, size=len(ages))
+
+fl = FamilyLikelihood(Z_long, y_long, x_ma, ages, fam_ids, cohorts, linear=True)
+fit = fl.fit(reml=True)
+print(round(float(fit["coefficients"][-2]), 4), round(float(fit["coefficients"][-1]), 4))
+```
+
+# Session Information
+
+```{python session-info, eval=FALSE}
+import platform, numpy, scipy, evg
+print("Python:", platform.python_version())
+print("NumPy :", numpy.__version__)
+print("SciPy :", scipy.__version__)
+print("evg   :", evg.__version__)
+```

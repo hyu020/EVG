@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "evg-methylation"
+version = "1.0.0"
+description = "Exposure-Visibility Geometry (EVG): Cross-fitted quadratic information, clock subspace visibility, missing-probe reconstruction bias, and longitudinal mixed-effects kinetics"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+authors = [
+    {name = "Huichuan Yu", email = "yuhch5@mail.sysu.edu.cn"}
+]
+keywords = [
+    "DNA methylation",
+    "epigenetic clocks",
+    "U-statistics",
+    "cross-fitting",
+    "subspace visibility",
+    "missing-probe reconstruction",
+    "longitudinal mixed models"
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12"
+]
+dependencies = [
+    "numpy>=1.22",
+    "scipy>=1.9"
+]
+
+[project.optional-dependencies]
+analysis = [
+    "pandas>=1.5",
+    "matplotlib>=3.6",
+    "jupyter>=1.0"
+]
+
+[project.urls]
+Homepage = "https://github.com/hyu020/EVG"
+Repository = "https://github.com/hyu020/EVG"
+Issues = "https://github.com/hyu020/EVG/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
