@@ -169,14 +169,20 @@ def make_piece(
     if len(x) < 3:
         raise ValueError(f"{name}: fewer than 3 complete samples remaining after filtering.")
 
+    if np.isinf(B).any():
+        raise ValueError(f"{name}: B contains infinite values; missing measurements must be NaN.")
+    if not np.isfinite(B).any(axis=0).all():
+        raise ValueError(f"{name}: an entirely unobserved probe has no estimable exposure effect. Select observed probes or specify a reference-based reconstruction design.")
+    n_imputed = int(np.isnan(B).sum())
     if np.isnan(B).any():
         mu = np.nanmean(B, axis=0)
         r, c = np.where(np.isnan(B))
         B[r, c] = mu[c]
-        B[:, ~np.isfinite(mu)] = 0.0
 
     u_svd, s_svd, _ = linalg.svd(Z_clean, full_matrices=False)
     rank = int(np.sum(s_svd > svd_tol * max(s_svd[0], 1e-12))) if len(s_svd) else 0
+    if len(x) - rank - 1 <= 0:
+        raise ValueError(f"{name}: no residual degrees of freedom after adjustment and exposure fitting.")
     Q = u_svd[:, :rank]
     Br = B - Q @ (Q.T @ B)
     xr = x - Q @ (Q.T @ x)
@@ -190,6 +196,8 @@ def make_piece(
         n_dropped_rows=int(n_input - len(x)),
         kept_covariate_cols=kept_cov_cols,
         dropped_covariate_cols=dropped_cov_cols,
+        n_imputed_methylation_values=n_imputed,
+        methylation_imputation="within_piece_mean" if n_imputed else "none",
     )
     return Piece(
         name=name,

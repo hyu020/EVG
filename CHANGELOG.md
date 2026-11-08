@@ -3,6 +3,7 @@
 - Use full family-clustered sandwich covariance for score-space LOCO and PC1 inference, or HC3 for independent samples.
 - Exclude overlapping families and samples from shared-family cross-products; related fields require common disjoint folds.
 - Assess bootstrap denominator uncertainty for normalized ratios while retaining signed energies and point ratios.
+- Reject entirely unobserved probe effects and singular slope covariances instead of assigning zero information or zero uncertainty.
 - Require an independent portfolio metric by default; label explicitly requested in-sample metrics as exploratory.
 - Add a validated CSV reader for MethylOmni 0.4.1 exports, including full weights and missing-probe masks.
 - Generate tutorial figures from notebook cells and clarify the scope of LOCO and simultaneous bounds.

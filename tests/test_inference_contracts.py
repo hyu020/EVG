@@ -6,6 +6,19 @@ from evg.core import _ratio_summary
 
 
 class TestInferenceContracts(unittest.TestCase):
+    def test_unobserved_probe_is_not_encoded_as_zero_effect(self):
+        rng = np.random.default_rng(17)
+        B = rng.normal(size=(30, 3)); x = rng.normal(size=30)
+        B[:, 2] = np.nan
+        with self.assertRaisesRegex(ValueError, "unobserved probe"):
+            make_piece("AbsentProbe", B, x)
+        B[:, 2] = rng.normal(size=30)
+        B[0, 1] = np.nan
+        piece = make_piece("PartialMissing", B, x)
+        self.assertEqual(piece.meta["n_imputed_methylation_values"], 1)
+        self.assertTrue(np.isnan(B[0, 1]))
+        self.assertTrue(np.isfinite(piece.Br).all())
+
     def test_singular_covariance_cannot_produce_false_equivalence_bound(self):
         theta = [np.zeros(3)] * 3
         covariance = [np.diag([.001, .001, 0.])] * 3
