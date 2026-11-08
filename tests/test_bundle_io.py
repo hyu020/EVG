@@ -35,6 +35,9 @@ class TestBundleReader(unittest.TestCase):
             self.assertEqual(b["weight_clock_ids"], ["Linear"])
             self.assertEqual(b["clock_ids"], ["Linear", "Nonlinear"])
             self.assertEqual(b["intercepts"]["Linear"], 5)
+            self.assertEqual(b["observed_probe_ids"], ["cg1"])
+            self.assertEqual(b["B_observed"].shape, (2, 1))
+            self.assertEqual(b["W_observed"].shape, (1, 1))
 
     def test_permuted_metadata_and_corrupt_mask_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp:

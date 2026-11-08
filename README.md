@@ -1,83 +1,108 @@
-# EVG: Exposure-Visibility Geometry
+# EVG: Exposure-Visibility Geometry for DNA Methylation and Epigenetic Clocks
 
-EVG estimates exposure-related quadratic information in DNA methylation,
-its projection onto clock portfolios, and the slope bias introduced by
-missing-probe reconstruction. It also provides family random-intercept models
-for exposure-by-age trajectories.
+**Version:** 1.0.1  
+**Author:** Huichuan Yu (`yuhch5@mail.sysu.edu.cn`), The Sixth Affiliated Hospital, Sun Yat-sen University  
+**License:** MIT
 
-Version 1.0.1 requires Python 3.10 or later. The core depends on NumPy and SciPy.
+## Overview
+
+`EVG` (`evg`) is a statistical Python package for quantifying how biological or environmental exposures distribute across high-dimensional DNA methylation arrays and composite epigenetic clocks. It provides closed-form estimators and finite-sample inference across five modules:
+
+* **Cross-Fitted Quadratic Information (`evg.core`):** Eliminates the positive plug-in variance bias $\mathrm{tr}(\boldsymbol{\Sigma}^{-1}\boldsymbol{\Omega}_n) > 0$ of naive quadratic forms by evaluating U-statistics across statistically independent cohorts or family-disjoint sample splits (`make_piece`, `family_fold_assignments`, `family_split`, `FactorMetric`, `crossfit_engine`, `total_information`, `clock_visibility`, `stratified_enrichment`, `crossfit_alignment`, `memory_projection`, `subspace_equivalence`).
+* **Score-Space Portfolio & Candidate Subspace Analysis (`evg.subspace`):** Evaluates multi-clock portfolio visibility (`ClockPortfolioMetric`, `clock_score_visibility`) with leave-one-cohort-out (LOCO) projections under within-cohort family-clustered (`CR1`) or heteroskedasticity-consistent (`HC3`) slope covariances, alongside Mahalanobis, Schur-complement incremental, and $d_{\mathrm{eff}}$-balanced candidate block decompositions (`candidate_subspace_decomposition`).
+* **Missing-Probe Reconstruction Bias (`evg.reconstruction`):** Computes the exact expected exposure-slope shift $-\mathbf{w}_M^\top \mathbf{r}_M$, Schur conditional information loss $\Delta I_{M|O}$, and Cauchy–Schwarz bias envelope (`predicted_reconstruction_bias`) when required probes are reconstructed from observed array probes under a reference covariance metric.
+* **Longitudinal Family Mixed-Effects Kinetics (`evg.longitudinal`):** Concentrates Gaussian family random-intercept likelihoods (`FamilyLikelihood`, ML and REML) for linear exposure-by-age interaction models and direct exponential relaxation trajectories $\beta_0 x e^{-\lambda t}$.
+* **Cross-Language Bundle I/O (`evg.io`):** Loads and validates sample-aligned score tables, complete linear clock weights, and missingness masks exported by `MethylOmni::export_evg_inputs()` (`read_methylomni_bundle`).
+
+---
+
+## Companion Ecosystem
+
+`EVG` operates alongside the `MethylOmni` R package ecosystem and `DEVCLOCK`:
+
+* **[MethylOmni](https://github.com/hyu020/MethylOmni) (v0.4.1):** Unified R biomarker engine (`compute_clock_v2()`, `compute_clocks_v2()`, `export_evg_inputs()`) with 71 epigenetic clocks.
+* **[MethylOmniData](https://github.com/hyu020/MethylOmniData) (v0.4.0):** Companion reference weight and training covariance tables.
+* **[DEVCLOCK](https://github.com/hyu020/DEVCLOCK) (v2.0.2):** Cross-platform CABRP clock scoring, split-conformal interval calibration, domain-shift analysis, and longitudinal kinetics.
+
+---
 
 ## Installation
+
+### Standard Python Installation
 
 ```bash
 git clone https://github.com/hyu020/EVG.git
 cd EVG
-git checkout v1.0.1
-pip install ".[analysis]"
-python examples/quickstart_synthetic.py
+pip install -e ".[analysis]"
 ```
 
-Private repositories require an authorized GitHub account. From a source archive,
-run the pip command in the extracted project directory. For editable development,
-use `pip install -e ".[analysis]"`.
-
-## Analysis modules
-
-- `core`: covariate residualization, reusable family folds, factor covariance
-  metrics, cross-fitted quadratic energy, clock projection, enrichment, alignment
-  and Wald-ellipsoid geometry.
-- `subspace`: score-space portfolio energy, full-covariance LOCO projections,
-  family-clustered CR1 or independent-sample HC3 covariance, and candidate-locus
-  decomposition.
-- `reconstruction`: conditional-mean slope bias, Schur information loss and its
-  Cauchy–Schwarz envelope for complete linear weights.
-- `longitudinal`: Gaussian family random-intercept ML/REML models for linear
-  interactions and exponential trajectories.
-- `io`: validated loading of MethylOmni CSV bundles.
-
-Fit covariance metrics on independent reference data. Cross-fitted energies can
-be negative; this reflects estimation uncertainty. Normalized ratios retain a
-`point_ratio` but report an interval only when bootstrap denominator uncertainty
-supports it. LOCO intervals describe held-out projections, not simultaneous
-bounds on every clock combination. See [methods and assumptions](docs/methods_and_assumptions.md).
-
-## MethylOmni and DEVCLOCK
-
-[MethylOmni](https://github.com/hyu020/MethylOmni) 0.4.1 exports native score tables
-or complete linear-clock inputs. Named exposure and family vectors are matched
-by sample ID. Absent required probes remain NaN columns with their weights and
-missingness masks. [DEVCLOCK](https://github.com/hyu020/DEVCLOCK) supplies scoring,
-uncertainty calibration and related inference.
-
-```python
-from evg import read_methylomni_bundle
-bundle = read_methylomni_bundle("evg_inputs")
-scores = bundle["scores"]          # samples x native clock outputs
-exposure = bundle["exposure"]      # in the same sample order
-```
-
-Native outputs may include inverse links or CABRP reconstruction. They need not
-equal `B @ W + intercept`; consult `clock_metadata`. Nonlinear clocks use the
-scores-only path. The exported probe basis is the union of requested linear
-clock probes, not the whole epigenome.
-
-## Examples and documentation
-
-- [User guide](docs/EVG_User_Guide.md)
-- [Methods and assumptions](docs/methods_and_assumptions.md)
-- [R Markdown guide](vignettes/EVG.Rmd)
-- [Executed notebook](notebooks/EVG_Workflow_Tutorial.ipynb)
-- [MethylOmni export example](examples/methylomni_bridge_example.R)
-- [Monte Carlo benchmark](examples/benchmark_calibration.py)
+### Conda Environment
 
 ```bash
-python -m unittest discover -s tests -v
 conda env create -f environment.yml
+conda activate evg
+```
+
+### Docker Container
+
+```bash
 docker build -t evg:1.0.1 .
 docker run --rm evg:1.0.1
 ```
 
-See [CITATION.cff](CITATION.cff) for citation metadata and [LICENSE](LICENSE) for
-the MIT license. Classical regression, matrix identities and meta-analysis are
-the foundations; EVG combines them for exposure visibility and reconstruction
-analysis. Synthetic examples do not establish biomedical effects.
+---
+
+## Quickstart and MethylOmni Integration
+
+Run the end-to-end synthetic workflow:
+
+```bash
+python examples/quickstart_synthetic.py
+```
+
+When bridging from [`MethylOmni`](https://github.com/hyu020/MethylOmni) in R (`export_evg_inputs()`), load the exported directory with `read_methylomni_bundle()`:
+
+```python
+from evg import read_methylomni_bundle, make_piece
+
+bundle = read_methylomni_bundle("evg_inputs")
+scores = bundle["scores"]          # (n x K) native clock outputs
+exposure = bundle["exposure"]      # (n,) sample-aligned exposure vector
+
+# For probe-space analysis on observed probes:
+piece = make_piece(
+    "CohortA",
+    bundle["B_observed"],
+    exposure,
+    bundle["covariates"],
+    clusters=bundle["clusters"],
+    sample_ids=bundle["sample_ids"],
+)
+```
+
+---
+
+## Documentation and Tutorials
+
+* **User Guide:** [`docs/EVG_User_Guide.md`](docs/EVG_User_Guide.md)
+* **Methods and Statistical Assumptions:** [`docs/methods_and_assumptions.md`](docs/methods_and_assumptions.md)
+* **Bioconductor-Style Vignette:** [`vignettes/EVG.Rmd`](vignettes/EVG.Rmd)
+* **Executed Jupyter Tutorial:** [`notebooks/EVG_Workflow_Tutorial.ipynb`](notebooks/EVG_Workflow_Tutorial.ipynb)
+* **R Bridge Script:** [`examples/methylomni_bridge_example.R`](examples/methylomni_bridge_example.R)
+* **Monte Carlo Calibration Benchmark:** [`examples/benchmark_calibration.py`](examples/benchmark_calibration.py)
+
+---
+
+## Running Unit Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+---
+
+## Citation
+
+If you use `EVG` in your research, please cite:
+
+> Yu, H. (2026). *EVG: Exposure-Visibility Geometry for DNA Methylation and Epigenetic Clocks* (Version 1.0.1). GitHub: https://github.com/hyu020/EVG.

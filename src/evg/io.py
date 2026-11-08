@@ -54,6 +54,8 @@ def read_methylomni_bundle(directory) -> dict:
     number = lambda s: np.nan if s in ("NA", "NaN", "") else float(s)
     out = dict(scores=scores, sample_ids=sample_ids, clock_ids=clock_ids,
                clock_metadata=clock_meta, mode=manifest["mode"], B=None, W=None,
+               B_observed=None, W_observed=None, observed_probe_ids=[],
+               observed_probe_mask=None,
                missing_mask=None, probe_ids=[], weight_clock_ids=[], intercepts={},
                platform_missing=None, covariate_names=[k[10:] for k in cov_names])
     out["exposure"] = np.array([number(r["exposure"]) for r in meta]) if "exposure" in meta[0] else None
@@ -76,7 +78,13 @@ def read_methylomni_bundle(directory) -> dict:
         intercepts = {r["clock_id"]: float(r["intercept"]) for r in _records(root / "intercepts.csv")}
         if set(intercepts) != set(w_clocks):
             raise ValueError("Intercepts do not match linear weight columns.")
+        platform_missing = np.array([r["platform_missing"] == "TRUE" for r in probe_meta], dtype=bool)
+        obs_mask = ~platform_missing
         out.update(B=B, W=W, probe_ids=probes, weight_clock_ids=w_clocks,
                    missing_mask=mask, intercepts=intercepts,
-                   platform_missing=np.array([r["platform_missing"] == "TRUE" for r in probe_meta]))
+                   platform_missing=platform_missing,
+                   observed_probe_mask=obs_mask,
+                   observed_probe_ids=[p for p, keep in zip(probes, obs_mask) if keep],
+                   B_observed=B[:, obs_mask],
+                   W_observed=W[obs_mask, :])
     return out

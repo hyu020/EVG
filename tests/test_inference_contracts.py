@@ -12,6 +12,9 @@ class TestInferenceContracts(unittest.TestCase):
         B[:, 2] = np.nan
         with self.assertRaisesRegex(ValueError, "unobserved probe"):
             make_piece("AbsentProbe", B, x)
+        piece_obs = make_piece("AbsentProbeDropped", B, x, drop_unobserved_probes=True)
+        self.assertEqual(piece_obs.p, 2)
+        self.assertEqual(piece_obs.meta["n_dropped_unobserved_probes"], 1)
         B[:, 2] = rng.normal(size=30)
         B[0, 1] = np.nan
         piece = make_piece("PartialMissing", B, x)
@@ -81,7 +84,10 @@ class TestInferenceContracts(unittest.TestCase):
         strong = _ratio_summary(num, np.r_[2., np.linspace(1., 3., 100)], "bootstrap")
         self.assertTrue(strong["identifiable"])
         self.assertEqual(strong["estimate"], 0.5)
-        self.assertFalse(_ratio_summary(num, np.ones(101), "permutation")["identifiable"])
+        perm_res = _ratio_summary(num, np.ones(101), "permutation")
+        self.assertFalse(perm_res["identifiable"])
+        self.assertEqual(perm_res["estimate"], 1.0)
+        self.assertTrue(np.isnan(perm_res["ci_low"]))
 
     def test_cluster_covariance_matches_sandwich(self):
         rng = np.random.default_rng(11)

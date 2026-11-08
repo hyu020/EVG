@@ -1,115 +1,50 @@
-# Methods and assumptions
+# Methods and Statistical Assumptions
 
-EVG separates the exposure effect field, the part visible to a clock portfolio,
-and the information lost when required probes are reconstructed. The algebraic
-identities and the uncertainty calculations have different assumptions.
+`EVG` separates the genome-wide or candidate exposure effect field, its projection onto a composite clock portfolio, and the slope bias introduced when missing probes are reconstructed under a reference covariance metric. This document summarizes the statistical conditions underlying each estimator.
 
-## Independent effect estimates and reference metrics
+## 1. Independent Effect Estimates and Reference Metrics
 
-A cross-product of two independent, unbiased effect estimates removes their
-additive self-noise term. With a fixed covariance metric and a common population
-effect, its expectation is the squared metric norm of that effect. If effects
-differ between cohorts, the estimand is a weighted cross-cohort inner product,
-not a within-cohort squared norm. Opposite effects can cancel.
+A cross-product of two statistically independent, unbiased slope estimates removes the positive self-noise bias $\mathrm{tr}(\boldsymbol{\Sigma}^{-1}\boldsymbol{\Omega}_n)$. Under a fixed covariance metric $\boldsymbol{\Sigma}$ and a common population effect $\boldsymbol{\delta}$, the cross-fitted U-statistic has expectation $\boldsymbol{\delta}^\top \boldsymbol{\Sigma}^{-1} \boldsymbol{\delta}$. When population effects differ across cohorts, the estimand is the precision-weighted cross-cohort inner product $\boldsymbol{\delta}_A^\top \boldsymbol{\Sigma}^{-1} \boldsymbol{\delta}_B$.
 
-Fit CpG and clock portfolio metrics on independent reference data. A metric
-fitted using the analysis outcomes is statistically dependent on the effects;
-fixed-metric unbiasedness no longer follows. `clock_score_visibility` therefore
-requires a supplied reference by default. `allow_in_sample_metric=True` is an
-explicit exploratory option and returns `metric_source="analysis_cohorts"`.
-The package cannot verify reference independence from an anonymous numeric array.
+Both probe-space (`FactorMetric`) and score-space (`ClockPortfolioMetric`) metrics should be fitted on an independent reference panel or out-of-fold split. Accordingly, `clock_score_visibility()` requires an external `metric` or `reference_scores` by default; setting `allow_in_sample_metric=True` is provided as an explicit exploratory option and records `metric_source="analysis_cohorts"`.
 
-## Families, repeated measures and cross-products
+## 2. Family Clustering and Longitudinal Cross-Products
 
-`family_split` keeps related rows together. For related exposure fields, construct
-one fold map on the union of family IDs, then reuse it at all time points:
+`family_split()` assigns all members of a family cluster to the same cross-fitting fold so that relatives never straddle training and evaluation splits. When comparing two exposure fields measured on overlapping families across developmental time points (such as birth and childhood follow-up where follow-up sample sets may be incomplete), construct a unified family fold map on the union of family identifiers and pass it to both calls:
 
 ```python
+from evg import family_fold_assignments, family_split, crossfit_alignment
+
 folds = family_fold_assignments(all_family_ids, n_splits=2, seed=42)
-birth = family_split("Birth", B_birth, x_birth, Z_birth, family_birth,
-                     fold_assignments=folds)
-later = family_split("Later", B_later, x_later, Z_later, family_later,
-                     fold_assignments=folds)
+birth = family_split("Birth", B_birth, x_birth, Z_birth, family_birth, fold_assignments=folds)
+later = family_split("Later", B_later, x_later, Z_later, family_later, fold_assignments=folds)
 alignment = crossfit_alignment(birth, later, metric, n_draw=1000)
 ```
 
-These names refer to the user's aligned arrays; see the synthetic quickstart for
-a complete data-generating example. Reusing a seed alone is insufficient when
-the sets of families differ. With `shared_clusters=True`, products whose pieces
-share a family or sample ID are excluded. Shared resampling weights account for
-dependence between estimates; they do not make overlapping point-estimate
-products independent. `n_excluded_overlap_pairs` records the exclusion count.
-Use globally unique IDs, such as `cohort:family`, for independent cohorts whose
-local family numbers happen to coincide.
+When `shared_clusters=True` (used by `crossfit_alignment()` and `memory_projection()`), `crossfit_engine()` automatically excludes split pairs $(i, k)$ that share any family or sample identifier (`n_excluded_overlap_pairs`), while aligning cluster-level bootstrap or permutation weights across the shared family IDs. For independent cohorts whose local family labels happen to use small integers (`1, 2, ...`), prefix the labels by cohort (e.g. `"CohortA:1"`) so distinct families are not conflated.
 
-Score-space analysis assumes family-disjoint cohorts. Its family labels are
-local to each cohort. Within cohorts, CR1 sandwich covariance uses family sums
-of the exposure-residual regression scores and a finite-sample correction. This
-full covariance enters PC1 and LOCO inference. Without cluster IDs, HC3 is used.
-CR1 and mHKSJ are approximate uncertainty methods, particularly with few families
-or cohorts. The package does not claim exact finite-sample coverage for them.
+In score-space analyses (`clock_score_visibility()`), within-cohort slope covariance matrices are estimated using the finite-sample corrected **CR1** cluster-robust sandwich estimator when `cohort_clusters` are supplied, and **HC3** heteroskedasticity-consistent covariance when samples are independent. This full $K \times K$ covariance matrix propagates into both the whitened principal component (`PC1_meta`) and leave-one-cohort-out (`LOCO_meta`) standard errors.
 
-## Energy, held-out prediction and simultaneous bounds
+## 3. Portfolio Energy, Held-Out Projections, and Simultaneous Bounds
 
-The population norm in a reference-whitened score space bounds projections onto
-unit-reference-variance clock combinations. A cross-fitted estimate of its square
-can be negative. Its square root after clipping is a display summary, not an
-exact bound on the population effect.
+By the Cauchy–Schwarz inequality, the whitened portfolio norm $\sqrt{V_S(\gamma)} = \|\mathbf{G}_{\text{reg}}^{-1/2}\boldsymbol{\delta}_C\|_2$ upper-bounds the exposure slope of every linear clock combination with unit regularized reference variance ($\mathbf{c}^\top \mathbf{G}_{\text{reg}}\mathbf{c} = 1$). Because the cross-fitted estimator $\hat{V}_S(\gamma)$ is unbiased for $V_S(\gamma)$, its point estimate can take slightly negative values under the null hypothesis.
 
-LOCO learns one direction in the other cohorts and evaluates it in the held-out
-cohort. Its pooled confidence interval describes held-out projections. It is not
-a simultaneous confidence bound over all clock combinations, and fold estimates
-share training data. A uniform equivalence claim requires a justified joint
-confidence region, such as the Wald ellipsoid implemented by
-`subspace_equivalence`, with its covariance and asymptotic assumptions stated.
-The ellipsoid optimizer solves the geometric maximization, not the coverage
-problem. A nonsignificant association alone does not establish equivalence.
-Singular or ill-conditioned slope covariances are rejected for this inference;
-a pseudoinverse must not turn unsupported directions into zero-width intervals.
-Restrict to a prespecified estimable subspace or validate a covariance estimator
-appropriate to the study design. Other energy analyses can continue separately.
+* **Held-out projection (`LOCO_meta`):** Learns a single optimal clock combination $\hat{\mathbf{u}}_{-m}$ in the training cohorts and evaluates its out-of-sample slope $\hat{\mathbf{u}}_{-m}^\top \hat{\boldsymbol{\eta}}_m$ in cohort $m$, pooling across cohorts via DerSimonian–Laird and REML–mHKSJ.
+* **Simultaneous subspace equivalence (`subspace_equivalence`):** Evaluates the exact maximum Euclidean norm over the $100(1-\alpha)\%$ joint Wald confidence ellipsoid via the secular boundary equation (Moré–Sorensen trust-region solver), providing a simultaneous upper bound across all unit-norm directions in the $d$-dimensional clock subspace. To prevent rank-deficient covariance matrices from collapsing confidence widths along unsupported directions, `subspace_equivalence()` requires a full-rank, well-conditioned pooled slope covariance on the target subspace.
 
-## Weak denominators
+## 4. Ratio and Cosine Identifiability Under Weak Denominators
 
-Signed energies and unnormalized inner products are retained. For a normalized
-ratio, `point_ratio` records the finite algebraic ratio, when available. A
-bootstrap interval and `identifiable=True` require at least 20 draws, at least
-97.5% positive finite denominator draws, and a positive lower 2.5% denominator
-quantile. This is a documented bootstrap screening rule, not an exact
-identification theorem. When it fails, the reported ratio estimate and interval
-are NaN; the raw energies and point ratio remain available for interpretation.
-Permutation draws represent a null distribution and do not assess denominator
-uncertainty. More draws can improve numerical resolution but cannot recover a
-population direction from an uninformative effect field.
+Unnormalized quadratic energies and inner products (`V_S`, `V_total`, `V_aa`, `V_bb`, `V_ab`, `annotation_energy`) are always reported on their signed, unclipped scale. For normalized ratios (`rho_S`, `cosine`, `gamma_t_point`, `enrichment`, `share_of_total`):
 
-## Missing probes and score spaces
+* `point_ratio` records the algebraic ratio whenever the point denominator is strictly positive (`> 1e-12`).
+* Under bootstrap resampling (`mode="bootstrap"` with `n_draw >= 20`), `identifiable=True` and bootstrap confidence intervals (`ci_low`, `ci_high`) are reported when at least 97.5% of bootstrap denominator draws are positive and the lower 2.5% denominator quantile exceeds zero; when the denominator distribution crosses zero, `estimate`, `ci_low`, and `ci_high` are set to `NaN` (`reason="denominator_not_separated_from_zero"`).
+* When bootstrap denominator draws are not requested (`mode="permutation"` or `n_draw < 20`), `estimate` reports the finite `point_ratio` while `ci_low` and `ci_high` remain `NaN` (`identifiable=False`, `reason="denominator_uncertainty_not_assessed"`).
 
-The reconstruction identity uses complete linear weights and an effect field in
-the same scoring coordinates as the reference covariance. It is exact conditional
-on those quantities. Estimated effects and reference parameters carry additional
-uncertainty. Conditional missing-probe variance does not include reference
-estimation error, domain shift or unmeasured confounding.
+## 5. Missing Probes and MethylOmni Bundle Coordinates
 
-MethylOmni 0.4.1 exports all required linear-clock probes, including absent probes
-as NaN columns, their original weights, per-sample masks, intercepts and output
-transforms. `read_methylomni_bundle` checks identifiers when loading the CSVs.
-`scores` contains native outputs, whereas `W` describes linear predictors.
-Inverse age links, sample standardization and CABRP reconstruction prevent a
-general identity between native scores and `B @ W + intercept`.
+`MethylOmni::export_evg_inputs()` (v0.4.1+) exports sample-aligned native clock scores (`scores.csv`), sample metadata (`sample_metadata.csv`), and—when `mode` is `"both"` or `"linear"`—the union of required linear clock probes (`B.csv`), complete linear weights (`W.csv`), sample-by-probe missingness masks (`missing_mask.csv`), platform-missing indicators (`probe_metadata.csv`), and clock intercepts (`intercepts.csv`).
 
-An all-missing probe has no estimable target exposure slope. Use an observed-probe
-analysis, or a clearly specified reference-based reconstruction/validation design;
-do not interpret a zero-filled effect as evidence of a zero biological effect.
-The exported probe basis is the union of requested clock probes, not the whole
-epigenome. A scores-only bundle supports nonlinear clocks without assigning them
-linear CpG weights.
-
-## Validation and interpretation
-
-The tests cover analytic identities, boundary cases, family covariance and input
-alignment. The Monte Carlo script assesses null bias, type-I error and weak-signal
-coverage for its stated generative model. It is not evidence for every data
-distribution. Example outputs describe synthetic data, not biomedical findings.
-Classical FWL regression, Woodbury and Schur identities, quadratic cross-products,
-Wald regions and random-effects meta-analysis are the mathematical foundations;
-EVG combines them for exposure visibility and reconstruction analysis.
+`read_methylomni_bundle()` validates all row and column identifiers upon import and provides:
+* `B`, `W`, `probe_ids`, `platform_missing`: Complete linear-clock probe basis (where probes absent on the target array appear as all-`NaN` columns in `B`). Use `W` and `platform_missing` with an external full-probe reference metric in `predicted_reconstruction_bias()`.
+* `B_observed`, `W_observed`, `observed_probe_ids`, `observed_probe_mask`: Observed-probe subset with all-`NaN` platform-missing columns removed, ready for direct input to `make_piece()` or `family_split()` (or pass `drop_unobserved_probes=True` to `make_piece()`).
+* `scores` vs. `B @ W`: `scores` contains native clock predictions from `MethylOmni` (which may incorporate non-linear inverse links such as Horvath's piecewise log-linear transformation or CABRP missing-probe projection), whereas `W` represents linear predictor weights.

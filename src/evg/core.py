@@ -42,6 +42,10 @@ class Piece:
     def n(self) -> int:
         return len(self.xr)
 
+    @property
+    def p(self) -> int:
+        return int(self.Br.shape[1])
+
     def delta(self, cols=slice(None)) -> np.ndarray:
         return (self.Br[:, cols].T @ self.xr) / float(self.xr @ self.xr)
 
@@ -62,6 +66,7 @@ def make_piece(
     svd_tol: float = 1e-8,
     max_col_na_frac: float = 0.20,
     missing_policy: str = "drop_rows",
+    drop_unobserved_probes: bool = False,
 ) -> Piece:
     """Residualise methylation B (n x P) and exposure x on covariates Z using rank-revealing SVD.
 
@@ -171,8 +176,17 @@ def make_piece(
 
     if np.isinf(B).any():
         raise ValueError(f"{name}: B contains infinite values; missing measurements must be NaN.")
-    if not np.isfinite(B).any(axis=0).all():
-        raise ValueError(f"{name}: an entirely unobserved probe has no estimable exposure effect. Select observed probes or specify a reference-based reconstruction design.")
+    obs_probe_mask = np.isfinite(B).any(axis=0)
+    if not obs_probe_mask.all():
+        if drop_unobserved_probes:
+            B = B[:, obs_probe_mask]
+            if B.shape[1] == 0:
+                raise ValueError(f"{name}: no observed probes remain in B.")
+        else:
+            raise ValueError(
+                f"{name}: an entirely unobserved probe has no estimable exposure effect. "
+                "Pass drop_unobserved_probes=True, use bundle['B_observed'], or specify a reference-based reconstruction design."
+            )
     n_imputed = int(np.isnan(B).sum())
     if np.isnan(B).any():
         mu = np.nanmean(B, axis=0)
@@ -198,6 +212,8 @@ def make_piece(
         dropped_covariate_cols=dropped_cov_cols,
         n_imputed_methylation_values=n_imputed,
         methylation_imputation="within_piece_mean" if n_imputed else "none",
+        observed_probe_mask=obs_probe_mask,
+        n_dropped_unobserved_probes=int((~obs_probe_mask).sum()),
     )
     return Piece(
         name=name,
@@ -559,12 +575,15 @@ def _summarise(draws: np.ndarray, mode: str, level: float = 0.95) -> dict:
 
 
 def _ratio_summary(num: np.ndarray, den: np.ndarray, mode: str, min_den: float = 1e-12) -> dict:
-    """Summarize a positive-denominator ratio after assessing denominator uncertainty.
+    """Summarize a positive-denominator ratio and its bootstrap uncertainty.
 
-    A finite point ratio alone does not establish identification. Bootstrap
-    intervals are reported only when at least 97.5% of denominator draws are
-    positive and their lower 2.5% quantile is positive. Permutation draws
-    describe a null distribution and cannot establish this condition.
+    When bootstrap draws are available (`mode == 'bootstrap'` and `n_draw >= 20`),
+    both the point estimate and confidence interval require at least 97.5% of
+    denominator draws to be positive with a positive lower 2.5% quantile.
+    When denominator uncertainty is not assessed (`mode == 'permutation'` or
+    `n_draw < 20`), `estimate` reports the finite point ratio if the point
+    denominator is positive, while confidence interval bounds remain NaN and
+    `identifiable` is False.
     """
     out = np.full_like(num, np.nan, dtype=np.float64)
     valid = np.isfinite(num) & np.isfinite(den) & (den > min_den)
@@ -575,11 +594,20 @@ def _ratio_summary(num: np.ndarray, den: np.ndarray, mode: str, min_den: float =
     lo, hi = (np.quantile(finite, [0.025, 0.975]) if len(finite) else (np.nan, np.nan))
     assessed = mode == "bootstrap" and len(rest) >= 20
     identified = bool(assessed and valid[0] and np.mean(np.isfinite(rest) & (rest > min_den)) >= 0.975 and lo > min_den)
-    result = _summarise(out, mode) if identified else dict(estimate=np.nan, ci_low=np.nan, ci_high=np.nan, se=np.nan)
-    result.update(point_ratio=point, identifiable=identified,
-                  denominator_ci_low=float(lo) if assessed else np.nan,
-                  denominator_ci_high=float(hi) if assessed else np.nan,
-                  reason="positive_denominator" if identified else ("denominator_uncertainty_not_assessed" if not assessed else "denominator_not_separated_from_zero"))
+    if identified:
+        result = _summarise(out, mode)
+    else:
+        est_val = point if (not assessed and valid[0]) else np.nan
+        result = dict(estimate=est_val, ci_low=np.nan, ci_high=np.nan, se=np.nan)
+    result.update(
+        point_ratio=point,
+        identifiable=identified,
+        denominator_ci_low=float(lo) if assessed else np.nan,
+        denominator_ci_high=float(hi) if assessed else np.nan,
+        reason="positive_denominator"
+        if identified
+        else ("denominator_uncertainty_not_assessed" if not assessed else "denominator_not_separated_from_zero"),
+    )
     return result
 
 
